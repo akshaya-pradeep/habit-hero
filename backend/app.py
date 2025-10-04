@@ -9,7 +9,7 @@ CORS(app)
 
 # Database setup
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///habits.db'
-app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///' + os.path.join(os.path.dirname(__file__), 'habits.db')
 
 db = SQLAlchemy(app)
 
@@ -141,6 +141,151 @@ def delete_habit(habit_id):
         return jsonify({'message': 'Habit deleted successfully'})
     else:
         return jsonify({'error': 'Habit not found'}), 404
+
+# Analytics endpoints
+@app.route('/habits/<int:habit_id>/analytics', methods=['GET'])
+def get_habit_analytics(habit_id):
+    habit = Habit.query.get(habit_id)
+    if not habit:
+        return jsonify({'error': 'Habit not found'}), 404
+    
+    logs = HabitLog.query.filter_by(habit_id=habit_id).all()
+    
+    # Calculate analytics
+    total_logs = len(logs)
+    completed_logs = len([log for log in logs if log.completed])
+    success_rate = (completed_logs / total_logs * 100) if total_logs > 0 else 0
+    
+    # Calculate current streak
+    current_streak = calculate_current_streak(logs)
+    
+    # Calculate best streak
+    best_streak = calculate_best_streak(logs)
+    
+    analytics = {
+        'total_logs': total_logs,
+        'completed_logs': completed_logs,
+        'success_rate': round(success_rate, 1),
+        'current_streak': current_streak,
+        'best_streak': best_streak
+    }
+    
+    return jsonify(analytics)
+
+def calculate_current_streak(logs):
+    """Calculate current consecutive days of completed habits"""
+    if not logs:
+        return 0
+    
+    # Sort logs by date descending
+    sorted_logs = sorted(logs, key=lambda x: x.date, reverse=True)
+    
+    streak = 0
+    today = datetime.now().strftime('%Y-%m-%d')
+    
+    for log in sorted_logs:
+        if log.completed:
+            streak += 1
+        else:
+            break
+    
+    return streak
+
+def calculate_best_streak(logs):
+    """Calculate the longest streak of completed habits"""
+    if not logs:
+        return 0
+    
+    # Sort logs by date ascending
+    sorted_logs = sorted(logs, key=lambda x: x.date)
+    
+    best_streak = 0
+    current_streak = 0
+    
+    for log in sorted_logs:
+        if log.completed:
+            current_streak += 1
+            best_streak = max(best_streak, current_streak)
+        else:
+            current_streak = 0
+    
+    return best_streak
+
+# Get all analytics for dashboard
+@app.route('/analytics/overview', methods=['GET'])
+def get_overview_analytics():
+    habits = Habit.query.all()
+    total_habits = len(habits)
+    
+    all_logs = HabitLog.query.all()
+    total_completions = len([log for log in all_logs if log.completed])
+    
+    # Category breakdown
+    categories = {}
+    for habit in habits:
+        category = habit.category
+        if category not in categories:
+            categories[category] = 0
+        categories[category] += 1
+    
+    overview = {
+        'total_habits': total_habits,
+        'total_completions': total_completions,
+        'categories': categories
+    }
+    
+    return jsonify(overview)
+
+# AI Feature: Suggest new habits
+@app.route('/suggestions', methods=['GET'])
+def get_suggestions():
+    habits = Habit.query.all()
+    
+    if not habits:
+        # Default suggestions for new users
+        return jsonify([
+            {"name": "Morning Meditation", "category": "health", "reason": "Great for mental clarity"},
+            {"name": "Daily Reading", "category": "learning", "reason": "Expand your knowledge"},
+            {"name": "Evening Walk", "category": "health", "reason": "Perfect for relaxation"}
+        ])
+    
+    # Analyze existing habits to make suggestions
+    categories = [habit.category for habit in habits]
+    
+    suggestions = []
+    
+    # Suggest complementary habits
+    if 'health' in categories:
+        suggestions.append({
+            "name": "Drink 8 glasses of water",
+            "category": "health", 
+            "reason": "Complements your health habits"
+        })
+    
+    if 'work' in categories:
+        suggestions.append({
+            "name": "Plan next day",
+            "category": "productivity",
+            "reason": "Improves work efficiency"
+        })
+    
+    if 'learning' in categories:
+        suggestions.append({
+            "name": "Practice typing",
+            "category": "learning",
+            "reason": "Enhances your learning routine"
+        })
+    
+    # Add some general suggestions
+    general_suggestions = [
+        {"name": "Digital detox hour", "category": "health", "reason": "Reduce screen time"},
+        {"name": "Learn a new language", "category": "learning", "reason": "Boost cognitive skills"},
+        {"name": "Weekly review", "category": "productivity", "reason": "Track your progress"}
+    ]
+    
+    suggestions.extend(general_suggestions[:2])  # Add 2 general suggestions
+    
+    return jsonify(suggestions)
 
 if __name__ == '__main__':
     app.run(debug=True)
